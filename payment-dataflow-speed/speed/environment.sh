@@ -12,6 +12,8 @@ source "$DF_SCRIPT_ROOT/config.env"
 : "${DF_EMAIL_PORT:=50064}" "${DF_RECOMMENDATION_PORT:=50065}" "${DF_CHECKOUT_PORT:=50066}"
 : "${DF_CATALOG_PORT:=50067}" "${DF_SHIPPING_PORT:=50068}"
 : "${DF_MAX_NODE_VISITS:=3}" "${DF_MAX_PATHS:=10000}"
+: "${DF_PHASE2_PAYMENT_PORT:=50071}" "${DF_PHASE2_CURRENCY_PORT:=50072}"
+: "${DF_PHASE2_EMAIL_PORT:=50073}" "${DF_PHASE2_RECOMMENDATION_PORT:=50074}"
 for name in DF_REPO DF_ROOT; do
   value="${!name:-}"
   if [[ -z "$value" || "$value" == *FILL_ME* ]]; then
@@ -29,6 +31,8 @@ if [[ "$DF_ROOT" != "$DF_SCRATCH_ROOT/"* ]]; then
   exit 2
 fi
 export DF_ROOT DF_REPO
+: "${DF_CHECKOUT_VARIANT:=repaired}"
+export DF_CHECKOUT_VARIANT
 export TMPDIR="$DF_ROOT/cache/tmp" TMP="$DF_ROOT/cache/tmp"
 export PIP_CACHE_DIR="$DF_ROOT/cache/pip"
 export SINGULARITY_CACHEDIR="$DF_ROOT/cache/singularity"

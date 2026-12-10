@@ -41,12 +41,17 @@ def combine(reports,metadata):
               'path_enumeration_truncated':truncated,'observed_paths_missing_from_cfg':mismatches,
               'observed_du_paths_outside_bound':outside,'complete_feasible_coverage_claim':False,
               'limitations':list(dict.fromkeys(limitations))}
-    return {'metadata':metadata,'tests':tests,'coverage':coverage,'sources':sources,'agent_reports':reports,
+    result={'metadata':metadata,'tests':tests,'coverage':coverage,'sources':sources,'agent_reports':reports,
             'summary':{s:sum(t['status']==s for t in tests) for s in ['pass','fail','error']}}
+    pairs=[{**pair,'agent':agent} for agent,report in reports.items() for pair in report.get('metamorphic',{}).get('pairs',[])]
+    if pairs:
+        result['metamorphic']={'pairs':pairs,'summary':{status:sum(pair['status']==status for pair in pairs) for status in ['pass','fail','inconclusive','pending']},'note':'Agent-level paired tests, not inter-agent communication tests.'}
+    return result
 
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--agents',default='all')
+    p.add_argument('--metamorphic',action='store_true')
     for name in ['root','repo','runtime']:p.add_argument('--'+name,type=Path,required=True)
     args=p.parse_args();agents=select_agents(args.agents)
     if not os.getenv('SLURM_JOB_ID') or socket.gethostname().startswith('speed-submit'):raise RuntimeError('Use an existing compute allocation')
@@ -56,10 +61,17 @@ def main():
         'hostname':socket.gethostname(),'model':os.environ['DF_MODEL'],'fault_mode':'NONE','database':'isolated_job_instance',
         'agents':agents,'started_at':now(),'status':'running','adaptations':['Sequential suites; separate process per agent','Native Go/C# test copies; Python in-memory instrumentation'],
         'excluded':['Full-system DU-path coverage','Production deployment','Live SMTP delivery'],'max_node_visits':int(os.getenv('DF_MAX_NODE_VISITS','3'))}
+    if 'checkout' in agents:
+        build=args.runtime/'checkout/build.json'
+        if build.exists():
+            metadata['checkout_build']=json.loads(build.read_text())
+            metadata['original_behavior_baseline']=metadata['checkout_build']['variant']=='original'
+    if args.metamorphic:metadata['test_mode']='agent_metamorphic_suites'
     def snapshot():
         metadata['source_hashes']={name:value for report in reports.values() for name,value in report['metadata'].get('source_hashes',{}).items()}
         metadata['source_unchanged']=all(report['metadata'].get('source_unchanged') is True for report in reports.values()) if reports else None
         report=combine(reports,metadata);write_json(out/'report.json',report);write_json(out/'manifest.json',{**metadata,'suite_exit_codes':statuses});export_html(report,out/'dashboard.html')
+        if args.metamorphic:write_json(out/'metamorphic_pairs.json',report.get('metamorphic',{'pairs':[],'summary':{}}))
     metadata['runtime_evidence']={name:(args.runtime/name).read_text(encoding='utf-8') for name in ['gpu.txt','gpu-details.txt','container-sha256.txt','python-environment.txt'] if (args.runtime/name).exists()}
     snapshot();print('Combined results: '+str(out),flush=True)
     for agent in agents:
@@ -67,7 +79,7 @@ def main():
                 '--context',os.getenv('DF_CONTEXT','8192'),'--rounds',os.getenv('DF_ROUNDS','1'),'--generated-per-round',os.getenv('DF_GENERATED_PER_ROUND','3'),
                 '--mongo-uri','mongodb://127.0.0.1:'+os.environ['DF_MONGO_PORT']]
         if agent=='payment':
-            command=[sys.executable,'-B','-m','dataflow.runner',*common,'--output',str(out/'payment'),
+            command=[sys.executable,'-B','-m','dataflow.payment_metamorphic' if args.metamorphic else 'dataflow.runner',*common,'--output',str(out/'payment'),
                      '--service-catalog',str(args.runtime/'service/service-catalog.json'),'--service-events',str(args.runtime/'service-events.jsonl'),
                      '--payment-target','127.0.0.1:'+os.environ['DF_PAYMENT_PORT']]
         else:
@@ -75,6 +87,7 @@ def main():
                      '--runtime',str(args.runtime),'--active-test',str(args.runtime/'active-test.txt'),
                      '--max-node-visits',os.getenv('DF_MAX_NODE_VISITS','3'),'--max-paths',os.getenv('DF_MAX_PATHS','10000')]
             for name in ['cart','currency','email','recommendation','checkout']:command+=['--'+name+'-port',os.environ['DF_'+name.upper()+'_PORT']]
+            if args.metamorphic:command+=['--metamorphic']
         print('Starting suite '+agent,flush=True)
         env=os.environ.copy();env['PYTHONPATH']=str(args.root);env['PYTHONDONTWRITEBYTECODE']='1'
         with (out/(agent+'.log')).open('w',encoding='utf-8') as log:

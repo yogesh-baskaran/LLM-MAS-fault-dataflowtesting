@@ -20,6 +20,7 @@ header{background:#142d40;color:white;padding:24px 4vw;display:flex;justify-cont
 <div class="card"><div class="label">All-uses</div><div class="value" id="uses-count">—</div><div class="bar"><span id="uses-bar"></span></div><div class="small muted">Observed / static candidate DU pairs</div></div>
 <div class="card"><div class="label">All-DU-paths</div><div class="value" id="paths-count">—</div><div class="bar"><span id="paths-bar"></span></div><div class="small muted">Observed / static candidate paths</div></div>
 </div>
+<section id="metamorphic-section" hidden><h2>Metamorphic relationships</h2><p id="metamorphic-summary" class="muted"></p><p class="small muted">Each relationship compares a source and follow-up execution. Inconclusive means missing evidence or an unmet source precondition. Added coverage is relative to that pair's source, not necessarily new to the whole run.</p><div class="table-wrap"><table><thead><tr><th>Relationship</th><th>Verdict</th><th>Additional follow-up coverage</th><th>Executions and evidence</th></tr></thead><tbody id="metamorphic-body"></tbody></table></div></section>
 <div class="layout">
 <section><h2>Tests performed</h2><div class="controls"><input id="search" aria-label="Search tests" placeholder="Search ID, title, or card profile"><select id="status" aria-label="Filter test status"><option value="">All statuses</option><option>pass</option><option>fail</option><option>error</option></select></div><div class="table-wrap"><table><thead><tr><th>Test / input</th><th>Origin</th><th>Outcome</th><th>Time</th></tr></thead><tbody id="tests-body"></tbody></table></div><div class="empty" id="tests-empty">The dashboard displays recorded results; it does not execute tests.</div></section>
 <section><h2 id="detail-title">Select a test</h2><div id="test-detail" class="empty">Inspect workflow, validated LKW checkpoints, service calls, persistence, and LLM analysis.</div></section>
@@ -61,7 +62,28 @@ function load(value,keepAgents=false){
  if(report.coverage.path_enumeration_truncated)p.prepend(badge('Path enumeration limit reached; denominator incomplete','error'));
  if(report.coverage.observed_paths_missing_from_cfg?.length)p.prepend(badge('Observed paths missing from CFG: instrumentation review required','error'));
  if(report.coverage.observed_du_paths_outside_bound)p.prepend(badge(`${report.coverage.observed_du_paths_outside_bound} observed DU paths exceed the path bound`,'unknown'));
- renderTests();renderCoverage();renderSource();
+ renderMetamorphic();renderTests();renderCoverage();renderSource();
+}
+function renderMetamorphic(){
+ const data=report.metamorphic;el('metamorphic-section').hidden=!data;
+ el('metamorphic-body').replaceChildren();if(!data)return;
+ el('metamorphic-summary').textContent=`${data.pairs.length} pairs: `+['pass','fail','inconclusive','pending'].map(s=>`${data.summary[s]||0} ${s}`).join(' · ');
+ for(const pair of data.pairs){
+  const row=node('tr'),name=node('td');name.append(node('strong',pair.relation),node('div',pair.id,'muted small'),node('p',pair.description,'small'));row.append(name);
+  const verdict=node('td');verdict.append(badge(pair.status,['pass','fail'].includes(pair.status)?pair.status:'unknown'),node('p',pair.reason,'small'));row.append(verdict);
+  const coverage=node('td');for(const [key,label] of [['definitions','definitions'],['uses','DU pairs'],['du_paths','bounded DU paths']]){
+   const c=pair.coverage?.[key];coverage.append(node('div',`${label}: +${c?.additional_followup_count||0}`,'small'));
+  }row.append(coverage);
+  const evidence=node('td');for(const [role,id] of [['Source',pair.source_id],['Follow-up',pair.followup_id]]){
+   const test=report.tests.find(t=>t.id===id),button=node('button',`${role}: ${test?.status||'pending'}`,'link-button');button.disabled=!test;
+   button.onclick=()=>{selectTest(id);el('detail-title').scrollIntoView({block:'nearest'});};const line=node('div');line.append(button);evidence.append(line);
+  }
+  evidence.append(jsonDetails('Deterministic relationship checks',pair.checks),jsonDetails('Pair coverage and added obligation IDs',pair.coverage));
+  const a=pair.llm_analysis;if(a?.status==='completed'){
+   evidence.append(node('p',a.result.explanation,'small'),badge(a.agrees_with_oracle?'LLM agrees':'LLM disagrees',a.agrees_with_oracle?'pass':'fail'));
+  }else evidence.append(node('p',a?.error||'LLM relationship analysis pending','muted small'));
+  row.append(evidence);el('metamorphic-body').append(row);
+ }
 }
 function renderTests(){if(!report)return;const q=el('search').value.toLowerCase(),status=el('status').value;
  const tests=report.tests.filter(t=>(!status||t.status===status)&&JSON.stringify(t.case).toLowerCase().includes(q));

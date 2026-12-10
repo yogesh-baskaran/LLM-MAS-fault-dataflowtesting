@@ -1,5 +1,11 @@
 #!/encs/bin/bash
 DF_ALLOCATED_TMP="${TMPDIR:-}"
+DF_PAYMENT_MODE="${1:-standard}"
+case "$DF_PAYMENT_MODE" in
+  standard) DF_RUNNER_MODULE=dataflow.runner ;;
+  metamorphic) DF_RUNNER_MODULE=dataflow.payment_metamorphic ;;
+  *) echo 'Choose standard or metamorphic payment mode.' >&2; exit 2 ;;
+esac
 source "$(dirname -- "$0")/environment.sh"
 require_compute
 load_modules
@@ -67,7 +73,7 @@ DF_OWNED_PIDS+=("$DF_SERVICE_PID")
 "$DF_PYTHON" -m dataflow.preflight --wait-port "$DF_MONGO_PORT" --attempts 60
 
 # No dashboard server is needed: each run exports a self-contained dashboard.html.
-srun --overlap --ntasks=1 "$DF_PYTHON" -m dataflow.runner --repo "$DF_REPO" --output "$DF_ROOT/results" \
+srun --overlap --ntasks=1 "$DF_PYTHON" -B -m "$DF_RUNNER_MODULE" --repo "$DF_REPO" --output "$DF_ROOT/results" \
   --service-catalog "$DF_JOB_RUNTIME/service/service-catalog.json" \
   --service-events "$DF_SERVICE_EVENTS" --payment-target "127.0.0.1:$DF_PAYMENT_PORT" \
   --mongo-uri "mongodb://127.0.0.1:$DF_MONGO_PORT" --ollama-url "http://$OLLAMA_HOST" \

@@ -145,7 +145,10 @@ class Runtime:
     def events(self, test_id):
         events = [e for e in self.recorder.events if e.get('test_id') == test_id]
         for name in self.scope.get('event_files', []):
-            events.extend(read_events(self.args.runtime/name, test_id))
+            loaded=read_events(self.args.runtime/name, test_id)
+            if self.scope.get('frame_namespace_by_file'):
+                loaded=[{**event,'frame':name+':'+str(event['frame'])} if 'frame' in event else event for event in loaded]
+            events.extend(loaded)
         return events
 
     def evidence(self):

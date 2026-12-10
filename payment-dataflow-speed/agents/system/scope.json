@@ -1,0 +1,7 @@
+{
+ "python": [],
+ "native_catalogs": ["cart/catalog.json", "checkout/catalog.json", "bridge-payment/catalog.json", "bridge-currency/catalog.json", "bridge-emailservice/catalog.json", "bridge-recommendation/catalog.json"],
+ "event_files": ["cart/events.jsonl", "checkout/events.jsonl", "currency/events.jsonl", "service-events.jsonl", "bridge-payment/events.jsonl", "bridge-currency/events.jsonl", "bridge-emailservice/events.jsonl", "bridge-recommendation/events.jsonl"],
+ "frame_namespace_by_file": true,
+ "exclusions": ["Test-only RPC gateways adapt checkout service calls into original agents; these are not production connections", "Catalog and shipping remain deterministic fixtures", "Sequential active-test fallback is used where native outbound RPC metadata is absent; no concurrent workflows", "No real card processor or SMTP delivery", "Boundary-field coverage is a finite declared handoff catalog, not exhaustive interprocedural DU-path coverage", "Local statement CFG coverage remains intraprocedural with bounded loop paths", "Recommendation explanation enrichment graph is excluded"]
+}

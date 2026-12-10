@@ -10,6 +10,16 @@ import tempfile
 from dataflow.common import sha256
 
 
+def adapt_cart_project(text):
+    """Exclude prior publish output from the generated test project's inputs."""
+    import xml.etree.ElementTree as ET
+    tree=ET.fromstring(text)
+    namespace=tree.tag.removesuffix('Project')
+    group=ET.SubElement(tree,namespace+'PropertyGroup')
+    ET.SubElement(group,namespace+'DefaultItemExcludes').text='$(DefaultItemExcludes);out/**'
+    return ET.tostring(tree,encoding='unicode')
+
+
 def adapt_checkout_startup(text):
     text,count=re.subn(r'const\s*\(\s*listenPort\s*=\s*"5050"\s*\)',
                        'var listenPort = os.Getenv("DF_CHECKOUT_PORT")\n\n',text)
@@ -32,6 +42,17 @@ def prepare(root,repo):
                 subprocess.run([*invocation,'--bind',f'{local_runtime}:/df-dotnet-runtime',
                                 '--env','XDG_RUNTIME_DIR=/df-dotnet-runtime,TMPDIR=/df-dotnet-runtime,TMP=/df-dotnet-runtime,TEMP=/df-dotnet-runtime',
                                 str(root/'images'/image),*map(str,arguments)],check=True)
+        elif image == 'go.sif':
+            # Container defaults (/go/pkg and its home cache) may be read-only.
+            # Explicit container variables also override inherited base-project paths.
+            go_paths = {'GOPATH': root/'cache/go',
+                        'GOMODCACHE': root/'cache/go/pkg/mod',
+                        'GOCACHE': root/'cache/go-build'}
+            for path in go_paths.values():
+                path.mkdir(parents=True, exist_ok=True)
+            settings = ','.join(f'{key}={value}' for key,value in go_paths.items())
+            subprocess.run([*invocation,'--env',settings,str(root/'images'/image),
+                            *map(str,arguments)],check=True)
         else:
             subprocess.run([*invocation,str(root/'images'/image),*map(str,arguments)],check=True)
     compiler=root/'runtime/csharp-compiler'
@@ -41,7 +62,7 @@ def prepare(root,repo):
     source=repo/'src/cart-agent/src'
     for path in source.glob('*.cs'):
         if path.name.lower()!='program.cs':shutil.copy2(path,cart/path.name)
-    shutil.copy2(source/'cartservice.csproj',cart/'cartservice.csproj')
+    (cart/'cartservice.csproj').write_text(adapt_cart_project((source/'cartservice.csproj').read_text(encoding='utf-8-sig')),encoding='utf-8')
     (cart/'protos').mkdir(exist_ok=True)
     shutil.copy2(repo/'src/cart-agent/protos/demo.proto',cart/'protos/demo.proto')
     shutil.copy2(root/'instrumentation/csharp/Program.cs',cart/'program.cs')
@@ -58,12 +79,22 @@ def prepare(root,repo):
     (cart/'catalog.json').write_text(json.dumps(catalogs,indent=2),encoding='utf-8')
     command('dotnet.sif',['dotnet','publish','cartservice.csproj','-c','Release','-o',cart/'out'],cart)
     checkout=base/'checkout'
+    (base/'checkout-build.json').unlink(missing_ok=True)
+    # Remove only known generated repair assets when switching back to baseline.
+    for name in ['agent/stage_feedback.go','agent/checkout_debug_test.go','ollama/tool_compat.go','ollama/tool_compat_test.go','tools/argument_normalization.go','tools/argument_normalization_test.go']:
+        (checkout/name).unlink(missing_ok=True)
     shutil.copytree(repo/'src/checkout-agent',checkout,dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('.git','.env','bin','obj'))
     trace=checkout/'dataflowtrace';trace.mkdir(exist_ok=True)
     shutil.copy2(root/'instrumentation/go/trace.go',trace/'trace.go')
     main=checkout/'main.go';text=adapt_checkout_startup(main.read_text(encoding='utf-8'))
     main.write_text(text,encoding='utf-8')
+    variant=os.environ.get('DF_CHECKOUT_VARIANT','repaired')
+    if variant not in {'original','repaired'}:raise ValueError('DF_CHECKOUT_VARIANT must be original or repaired')
+    if variant=='repaired':
+        from checkout_repairs.checkout_patch import apply
+        apply(checkout)
+    patch_hashes={path.name:sha256(path) for path in (root/'checkout_repairs').glob('*') if path.is_file() and path.suffix in {'.py','.go'}}
     catalogs=[]
     for filename,methods in [('agent/agent.go','PlaceOrder,parseOrderResponse,parseArguments'),
                              ('tools/tools.go','Execute'),('main.go','PlaceOrder')]:
@@ -74,6 +105,7 @@ def prepare(root,repo):
         output.replace(copied)
     (checkout/'catalog.json').write_text(json.dumps(catalogs,indent=2),encoding='utf-8')
     command('go.sif',['go','build','-o',checkout/'checkout-agent','.'],checkout)
+    (base/'checkout-build.json').write_text(json.dumps({'variant':variant,'repair_version':'checkout_repaired_v2' if variant=='repaired' else None,'repair_hashes':patch_hashes},indent=2),encoding='utf-8')
     files=[]
     for folder in [repo/'src/cart-agent/src',repo/'src/checkout-agent']:
         files.extend(path for path in folder.rglob('*') if path.is_file() and path.suffix in {'.go','.cs','.csproj','.proto','.mod','.sum'})

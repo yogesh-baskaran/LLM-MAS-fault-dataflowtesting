@@ -72,7 +72,7 @@ def baseline_cases():
 def payload_for(case):
     current = datetime.now(timezone.utc)
     year = current.year + (2 if case['expiry'] == 'future' else -1 if case['expiry'] == 'expired' else 0)
-    return {'query': 'Process payment for this test order',
+    return {'query': case.get('query', 'Process payment for this test order'),
             'currency_code': case['currency_code'], 'units': case['units'], 'nanos': case['nanos'],
             'credit_card_number': CARDS[case['card_profile']], 'credit_card_cvv': 123,
             'credit_card_expiration_year': year, 'credit_card_expiration_month': current.month}
@@ -280,7 +280,7 @@ def source_manifest(repo):
     return {name: sha256(repo / name) for name in files}
 
 
-async def run(args):
+async def run(args, suite=None):
     if not os.getenv('SLURM_JOB_ID') and not args.allow_non_slurm:
         raise RuntimeError('Run experiments inside a SPEED SLURM allocation; non-SLURM execution is disabled by default.')
     if socket.gethostname().startswith('speed-submit'):
@@ -318,6 +318,8 @@ async def run(args):
                                 'Separate LLM tool workflow replaces production LangGraph entry for this experiment.'],
                 'excluded': ['Production HTTP router/LangGraph graph', 'Original local Python charge tool',
                              'Original PaymentService server handler', 'Other agents', 'Third-party library internals']}
+    if suite is not None:
+        metadata.update(suite.metadata())
     tests, generation = [], []
     coverage = build_coverage(catalogs, [], args.max_paths)
     sources = {name: (repo / name).read_text(encoding='utf-8-sig') for name in manifest if name.endswith(('.py','.js'))}
@@ -330,6 +332,8 @@ async def run(args):
         write_json(out/'llm_calls.json', llm.calls)
         report = {'metadata': metadata, 'tests': tests, 'coverage': coverage, 'sources': sources,
                   'summary': {s:sum(t['status']==s for t in tests) for s in ['pass','fail','error']}}
+        if suite is not None:
+            suite.enrich(report, out)
         write_json(out/'report.json', report)
         return report
     snapshot()
@@ -351,7 +355,9 @@ async def run(args):
         seen = set()
         # Deterministic baseline then LLM-generated rounds targeting current gaps.
         for round_no in range(args.rounds+1):
-            if round_no == 0:
+            if suite is not None:
+                cases = suite.generate(round_no, coverage, llm, args.generated_per_round)
+            elif round_no == 0:
                 cases = baseline_cases()
             else:
                 target_info = compact_targets(coverage)
@@ -384,6 +390,8 @@ async def run(args):
                 coverage = build_coverage(catalogs, recorder.events+service_events, args.max_paths)
                 test['service_events'] = [e for e in service_events if e['test_id'] == case['id']]
                 test['covered_nodes'] = sorted(n for n, ids in coverage['node_hits'].items() if case['id'] in ids)
+                if suite is not None:
+                    suite.after_case(tests, coverage, llm)
                 snapshot()
         metadata['status'] = 'completed'
     except Exception as exc:
@@ -401,11 +409,13 @@ async def run(args):
         export_html(report, out/'dashboard.html')
         print('Results: '+str(out), flush=True)
     incomplete = metadata['status'] != 'completed' or any(t['status']=='error' or t['llm_analysis']['status']!='completed' for t in tests)
+    if suite is not None:
+        return 2 if incomplete else suite.exit_code(report)
     return 2 if incomplete else 1 if any(t['status']=='fail' for t in tests) else 0
 
 
-def main():
-    parser = argparse.ArgumentParser(description='Payment dataflow experiment (SPEED)')
+def create_parser(description='Payment dataflow experiment (SPEED)'):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--service-catalog', type=Path, required=True)
@@ -420,6 +430,11 @@ def main():
     parser.add_argument('--llm-timeout', type=int, default=900)
     parser.add_argument('--context', type=int, default=8192)
     parser.add_argument('--allow-non-slurm', action='store_true', help='Explicit opt-out; not used in SPEED scripts')
+    return parser
+
+
+def main():
+    parser = create_parser()
     args = parser.parse_args()
     if not 1 <= args.rounds <= 10 or not 1 <= args.generated_per_round <= 20 or args.max_paths < 1:
         parser.error('rounds=1..10, generated-per-round=1..20, max-paths>=1 required')
