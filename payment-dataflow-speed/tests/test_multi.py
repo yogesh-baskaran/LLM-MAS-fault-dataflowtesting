@@ -54,6 +54,16 @@ class ExtendedCoverageTests(unittest.TestCase):
 
 
 class SuiteTests(unittest.TestCase):
+    def test_cart_test_copy_excludes_previous_publish_output(self):
+        import xml.etree.ElementTree as ET
+        from dataflow.prepare_native import adapt_cart_project
+        original='<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><Protobuf Include="protos/demo.proto" /></ItemGroup></Project>'
+        tree=ET.fromstring(adapt_cart_project(original))
+        self.assertEqual(tree.findtext('PropertyGroup/DefaultItemExcludes'),'$(DefaultItemExcludes);out/**')
+        self.assertEqual(tree.findtext('PropertyGroup/TargetFramework'),'net8.0')
+        self.assertEqual(tree.find('ItemGroup/Protobuf').get('Include'),'protos/demo.proto')
+        self.assertNotIn('DefaultItemExcludes',original)
+
     def test_checkout_cases_exclude_card_validation(self):
         from agents.checkout.cases import baseline_cases,SCHEMA
         self.assertNotIn('card_profile',SCHEMA['properties'])
@@ -65,7 +75,7 @@ class SuiteTests(unittest.TestCase):
         from agents.checkout.contracts import validate as checkout_validate
         order=types.SimpleNamespace(order_id='O',items=[types.SimpleNamespace(item=types.SimpleNamespace(product_id='P',quantity=2))],
                                     shipping_tracking_id='TEST-TRACK-001',shipping_address=types.SimpleNamespace(city='Montreal'))
-        tools=[{'data':{'tool':name}} for name in ['get_cart','empty_cart']]
+        tools=[{'data':{'tool':name}} for name in ['get_cart','empty_cart']]+[{'data':{'tool':'get_product','result':'{"id":"P"}'}}]
         checks=checkout_validate({'currency':'USD'},types.SimpleNamespace(order=order),{'P':2},{},{},
                                  [{'method':'/hipstershop.EmailService/SendOrderConfirmation'}],tools,[{'user_id':'U'}])
         self.assertTrue(all(c['valid'] for c in checks),checks)
@@ -73,10 +83,10 @@ class SuiteTests(unittest.TestCase):
         checks=checkout_validate({'currency':'USD'},types.SimpleNamespace(order=order),{'P':2},{},{},[],[],[{}])
         self.assertFalse(next(c for c in checks if c['name']=='native_checkout_used_tools')['valid'])
 
-    def test_checkout_empty_rejection_has_no_persisted_order(self):
+    def test_checkout_empty_rejection_has_failed_attempt_record(self):
         from agents.checkout.contracts import validate as checkout_validate
         tools=[{'data':{'tool':'get_cart'}}]
-        checks=checkout_validate({},None,{}, {},{},[],tools,[])
+        checks=checkout_validate({},None,{}, {},{},[],tools,[{'status':'FAILED'}])
         self.assertTrue(all(c['valid'] for c in checks),checks)
         checks=checkout_validate({},None,{'P':1},{},{},[],tools,[])
         self.assertFalse(next(c for c in checks if c['name']=='invalid_order_rejected')['valid'])

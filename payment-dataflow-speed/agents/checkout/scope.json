@@ -8,11 +8,11 @@
   ],
   "exclusions": [
     "Catalog and shipping are declared deterministic fixture services",
-    "Original order JSON substring extraction/normalization helpers",
+    "Original/debug helper internals outside the instrumented method catalog",
     "Cross-function and whole-system DU paths",
     "Loop paths beyond the configured node-visit bound",
     "PaymentAgent and original PaymentService execution: checkout receives a deterministic payment-success fixture",
-    "Card validity, payment amount validation and payment persistence",
+    "Card validity, PaymentService validation logic and payment persistence; checkout-owned totals ARE checked",
     "Expired-card scenarios; payment failures and inter-agent payment verification"
   ]
 }

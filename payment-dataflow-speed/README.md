@@ -1,12 +1,26 @@
 # Agent dataflow testing on Concordia SPEED
 
+**Metamorphic tests for all agents:** use `bash speed/run-all-metamorphic.sh`, or
+the individual `run-<agent>-metamorphic.sh` scripts. See
+[AGENT_METAMORPHIC.md](docs/AGENT_METAMORPHIC.md) for transformations, pilot settings,
+independent verdicts and fixture boundaries. This is separate from Phase 2.
+
+**Phase 2 communication:** `bash speed/run-phase2.sh` connects original cart,
+checkout, payment, currency, email and recommendation agents through declared
+test-only gateways. See [PHASE2.md](docs/PHASE2.md) for scope, boundary checks,
+fixtures and SPEED pilot instructions. Existing individual modes are preserved.
+
+**Payment metamorphic mode:** run `bash speed/run-payment-metamorphic.sh` inside
+your existing SPEED allocation. It compares seven source/follow-up relationships
+using real agent/service/DB evidence. See [PAYMENT_METAMORPHIC.md](docs/PAYMENT_METAMORPHIC.md)
+for contracts, separate pair verdicts, coverage contributions and pilot settings.
+
 **Multi-agent update:** payment, cart, checkout, currency, emailservice and recommendation suites
 are now selectable. Read [MULTI_AGENT.md](docs/MULTI_AGENT.md) for the new scope, one-time native
 setup, individual SPEED pilots and combined results. Existing payment-only execution is preserved.
 
 ```bash
 bash speed/setup.sh
-bash speed/setup-multi.sh     # once for the additional services and native builds
 bash speed/run-currency.sh    # individual pilot inside your existing allocation
 bash speed/run-all.sh         # sequential combined run of all six agents
 ```

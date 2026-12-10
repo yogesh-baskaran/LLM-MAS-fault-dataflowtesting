@@ -15,10 +15,9 @@ native compilers and test services, prepare them **once**:
 ```bash
 cd "/speed-scratch/y_baskar/fall 2026/payment-dataflow-speed"
 bash speed/setup.sh
-bash speed/setup-multi.sh
 ```
 
-`setup-multi.sh` prepares Node currency dependencies, Go 1.25 and .NET 8 Singularity images,
+The combined `setup.sh` also prepares Node currency dependencies, Go 1.25 and .NET 8 Singularity images,
 builds the Roslyn/Go AST instrumenters and compiles separate cart/checkout copies under
 `runtime/native`. Source fingerprints are verified before native experiments; changed originals
 require rerunning `setup-multi.sh` to rebuild the copies. Original source files are never written.

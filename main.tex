@@ -1,0 +1,136 @@
+\documentclass[10pt,letterpaper,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,booktabs,tabularx}
+\usepackage[hidelinks]{hyperref}
+\setlength{\columnsep}{0.25in}
+
+% Replace the bracketed text with the author name used for submission.
+\title{LLM-Assisted Dataflow Testing for Agent-Based Microservices in Online Boutique}
+\author{[Your Name]\\
+Concordia University\\
+Montr\'eal, Qu\'ebec, Canada}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+An agent-driven checkout can return a successful response even when the amount passed to payment differs from the amount recorded in the order. Testing such workflows requires evidence about both the code that consumes a value and the service boundaries through which it travels. This project implements a dataflow testing harness for six agents in an adapted Online Boutique application. The harness combines static definition--use obligations with runtime traces, schema-validated inputs proposed by a large language model (LLM), and deterministic checks of observed behavior. Individual suites measure candidate coverage in selected functions, metamorphic suites compare related executions, and a checkout workflow checks value preservation across test gateways. The harness produces coverage catalogs, execution traces, and an offline dashboard. This report presents the implementation and an evaluation protocol for deployment on Concordia's SPEED cluster. Live coverage and performance measurements are pending.
+\end{abstract}
+
+\noindent\textbf{Keywords:} dataflow testing, definition--use coverage, metamorphic testing, LLM agents, microservices
+
+\section{Introduction}
+Agent-based services choose tools at runtime. In Online Boutique, for example, checkout relies on data from the cart to compute an order and initiate payment. A test can observe a successful order response while missing a skipped tool call or an incorrect quantity forwarded to a downstream service. Exercising a statement establishes that it ran. Tracking definition--use relationships reveals which assignments supplied the values used by subsequent computations and decisions.
+
+This project asks how test inputs and execution traces can reveal the data handled by agent-based services. It contributes three components:
+\begin{enumerate}
+  \item A harness that catalogs and measures candidate definition--use coverage for selected functions in six agents and their associated services.
+  \item A workflow that combines baseline tests, LLM-proposed inputs, and metamorphic pairs with independent behavioral checks.
+  \item A checkout workflow that records service handoffs and checks selected fields against upstream values and persistence evidence.
+\end{enumerate}
+
+\section{Dataflow Measurement}
+\subsection{Coverage obligations}
+A definition creates or updates a local binding. A computational use reads the binding in an expression, such as an amount calculation, and a predicate use reads it in a decision. A path from a definition to a use is definition-clear when the binding is not assigned again before that use. In \texttt{x = x + 1}, the right-hand side reads the incoming definition, and the assignment creates the next definition.
+
+Following the dataflow criteria of Rapps and Weyuker~\cite{rapps}, the harness reports all-definitions, all-uses, and bounded definition--use (DU) path coverage. A definition receives credit after at least one use is observed. All-uses counts reachable definition--use pairs, with modeled predicate outcomes represented separately. DU-path coverage additionally requires evidence of the corresponding sequence through the control-flow graph. For each criterion with a nonempty catalog \(O\), the reported percentage is
+\[
+  100 \times \frac{|\{o\in O:\ o\text{ was observed}\}|}{|O|}.
+\]
+The denominator is a static candidate catalog. Unobserved obligations have unknown feasibility unless independently established. Path enumeration uses a configured bound, and reporting retains evidence of truncation.
+
+\subsection{Instrumentation and trace matching}
+The harness builds statement-level catalogs for selected functions. Python instrumentation uses the abstract syntax tree (AST) in memory. JavaScript instrumentation uses Babel on a test copy. The Go and C\# builds use Go AST and Roslyn instrumentation on separate test builds. The reported scope is the selected local bindings of each function. Runtime events carry test and invocation identifiers so that uses are associated with the correct invocation and the most recent reaching definition. Test identifiers connect the resulting coverage evidence with the inputs, RPC observations, and behavioral verdicts stored for that execution.
+
+\section{Test Harness}
+\subsection{Test generation and independent verdicts}
+The workflow starts with explicit baseline cases. The harness can send uncovered targets and execution context to an Ollama-hosted model, which proposes structured cases and can guide execution and inspection. The harness validates proposals against the suite schema before execution. Deterministic checks use recorded RPC, application, and storage evidence to decide behavioral outcomes. Model explanations, verdicts, and checkpoint assessments are recorded separately.
+
+The payment suite illustrates the approach. The original payment agent invokes the simulated PaymentService through gRPC. On an expected success, the oracle checks the amount and currency at the RPC boundary and verifies a matching transaction in an isolated MongoDB database. On an expected rejection, the oracle checks that no transaction was inserted. A correctly rejected input can therefore pass its behavioral test and cover a rejection path. Each execution also records independently validated checkpoints. The last known well (LKW) is the last valid checkpoint before the first invalid checkpoint, when the trace supports that determination.
+
+\begin{table}[t]
+\centering
+\caption{Selected evidence in the six agent suites.}
+\label{tab:agents}
+\small
+\begin{tabularx}{\columnwidth}{@{}lX@{}}
+\toprule
+Agent & Representative evidence\\
+\midrule
+Payment & Charge request, service response, transaction record\\
+Cart & Add, read, clear, and merge behavior\\
+Checkout & Tool calls, order parsing, and persistence\\
+Currency & Conversion and monetary carry handling\\
+Email & Generation graph, order mapping, and dummy delivery\\
+Recommendation & Retrieval, recommendation, and explanation paths\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Metamorphic tests}
+Metamorphic testing derives a follow-up input from a source input and checks a property relating their executions~\cite{chen}. For example, adding a cart quantity in two steps or in one combined step should yield the same final quantity. Recommendation tests can verify eligibility and exclusions under a context permutation because exact recommendation identities may vary. Currency tests include identity, scaling, and zero-value relations with an explicit comparison tolerance where required.
+
+Each pair preserves separate evidence for the source case, follow-up case, and relation. The relation may be inconclusive when execution or required evidence is missing. Individual contracts remain in force so that agreement between two erroneous outputs cannot establish correctness. The baseline configuration defines seven payment pairs and three for each of the other five agents, for a planned 22 pairs and 44 executions.
+
+\subsection{Cross-agent checkout workflow}
+The communication suite starts with the cart and recommendation components before invoking checkout's original tool loop. Test gateways implementing the existing RPC contracts route checkout calls to the currency, payment, and email agents. Catalog and shipping use declared fixtures. The workflow observes whether checkout invokes a required tool and verifies relevant values at the receiving boundary and in the recorded results.
+
+For a successful payment, the harness can match the returned transaction identifier with the stored transaction and verify that confirmation follows payment. For a rejected payment, it checks for unintended confirmation or order persistence. An observed boundary with an incorrect amount still contributes an observation while failing the preservation check. The report keeps these counts separate and evaluates conditional obligations only where the scenario requires them. Gateway traces use workflow identifiers and invocation spans. Sequential execution supports correlation when a native client omits test metadata.
+
+\section{Evaluation}
+\subsection{Research questions and protocol}
+\textbf{RQ1. How much candidate dataflow coverage do LLM-generated cases add beyond the fixed baseline?}
+Run the baseline and then the augmented suite with identical scope, service configuration, and path bounds. Report covered and candidate counts for definitions, uses, and paths for each agent. Compute the marginal gain from the union of obligations covered by the additional cases. Record generated, rejected, completed, and errored cases separately. Preserve the model name, settings, rounds, and per-call timings for repeatability.
+
+\smallskip
+\noindent\textbf{RQ2. What additional coverage and behavioral evidence do metamorphic tests provide?}
+For each completed pair, count the obligations observed in the follow-up that were absent from its source execution. Report the union of newly covered obligations across all pairs to avoid double-counting. Report pair verdicts alongside individual verdicts, and account separately for pending or inconclusive pairs.
+
+\smallskip
+\noindent\textbf{RQ3. Which required checkout handoffs are observed, and which preserve the expected values?}
+Run the five baseline communication scenarios, which cover single and multiple items, currency conversion, expired payment, and an empty cart. For each scenario, report applicable, observed, and satisfied handoff obligations. Link any discrepancy to the first recorded contract violation, the gateway invocation, and the relevant persistence check.
+
+\subsection{Verification and measurement status}
+The project repository documents synthetic harness checks and source parsing or syntax checks. Those checks exercise the analysis and reporting machinery under controlled inputs. This draft has no verified SPEED run artifacts from which to compute coverage, relation outcomes, handoff satisfaction, or inference times. Table~\ref{tab:status} identifies the recorded inputs for completing the evaluation.
+
+\begin{table}[t]
+\centering
+\caption{Evidence required to report live measurements.}
+\label{tab:status}
+\small
+\begin{tabularx}{\columnwidth}{@{}lX@{}}
+\toprule
+Question & Run artifacts and measurements\\
+\midrule
+RQ1 & \texttt{coverage.json} and \texttt{llm\_calls.json}. Baseline and augmented coverage, generation yield, inference time.\\
+RQ2 & \texttt{metamorphic\_pairs.json} and \texttt{coverage.json}. Pair verdicts and incremental obligations.\\
+RQ3 & \texttt{communication.json} and \texttt{execution\_traces.json}. Applicable, observed, and satisfied handoffs.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Threats to validity}
+Candidate coverage depends on the selected functions, conservative control-flow edges, and path bounds. A change in the catalog can change percentages independently of the inputs, so comparisons require the same source revision and configuration. Statement-level instrumentation abstracts away heap aliases and individual expression operands. The communication suite checks a finite catalog of fields through test-specific gateways and fixtures. Findings about this setup have limited applicability to production routing, concurrent traffic, and other applications. Model outputs and recommendations may vary across runs, so repeated live runs are needed to estimate variability.
+
+\section{Related Work}
+Rapps and Weyuker~\cite{rapps} formalized families of test adequacy criteria based on definitions and uses. This project applies those ideas to selected code in instrumented agent and service processes and connects coverage evidence to concrete test executions. Chen, Cheung, and Yiu~\cite{chen} introduced metamorphic testing as a way to derive follow-up inputs and assess expected relationships among outputs. Here, those relationships cover domain properties such as cart quantity conservation, currency scaling, and order independence.
+
+\section{Conclusion}
+The harness connects three kinds of evidence for Online Boutique agent tests: observed definition--use behavior, contracts evaluated over individual or paired executions, and value preservation across checkout handoffs. LLM assistance expands the pool of test candidates and provides explanations, while trace analysis and deterministic checks determine coverage and test verdicts. The next evaluation milestone is to run the baseline, augmented, metamorphic, and communication suites on SPEED and report measured coverage gains and contract outcomes.
+
+\begin{thebibliography}{9}
+\bibitem{rapps}
+S. Rapps and E. J. Weyuker.
+Selecting software test data using data flow information.
+\emph{IEEE Transactions on Software Engineering}, SE-11(4):367--375, 1985.
+\href{https://doi.org/10.1109/TSE.1985.232226}{doi:10.1109/TSE.1985.232226}.
+
+\bibitem{chen}
+T. Y. Chen, S. C. Cheung, and S. M. Yiu.
+Metamorphic testing: A new approach for generating next test cases.
+Technical Report HKUST-CS98-01, 1998.
+\href{https://arxiv.org/abs/2002.12543}{arXiv:2002.12543}.
+\end{thebibliography}
+\end{document}
